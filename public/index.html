@@ -31,6 +31,22 @@ h2{font-size:25px;margin:0 0 5px}.sub{color:var(--muted);margin:0 0 22px}.grid{d
   <div class="card stat"><small>Email opt-ins</small><strong id="emailCount">0</strong></div>
   <div class="card stat"><small>WhatsApp opt-ins</small><strong id="waCount">0</strong></div>
  </div>
+ <section class="panel" style="margin:20px 0">
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><h3 style="margin:0">One-Click Lead Campaign</h3><p class="muted" style="margin:4px 0 0">Discover local businesses, run a basic website check and prepare message drafts.</p></div><span class="pill">Google Places API required</span></div>
+  <form id="campaignForm" style="margin-top:16px">
+   <div class="two">
+    <div class="field"><label>Country</label><input id="campaignCountry" value="Pakistan" required></div>
+    <div class="field"><label>City / area</label><input id="campaignLocation" placeholder="Battagram" required></div>
+   </div>
+   <div class="two">
+    <div class="field"><label>Business category</label><input id="campaignCategory" placeholder="Restaurants, clothing shops…" required></div>
+    <div class="field"><label>Maximum businesses (up to 50)</label><input id="campaignCount" type="number" min="1" max="50" value="10" required></div>
+   </div>
+   <div class="notice">Campaigns save discovered leads and message drafts only. Contact details from public listings are not permission to send marketing messages. Nothing is sent automatically.</div>
+   <button id="startCampaignBtn" type="submit">Start Campaign</button>
+   <div id="campaignMsg" class="notice hidden"></div>
+  </form>
+ </section>
  <div class="layout">
   <section class="panel"><h3>Leads</h3><div class="toolbar"><input id="search" placeholder="Search business, email, country…"><select id="statusFilter" style="max-width:190px"><option value="">All website statuses</option><option value="has_website">Has website</option><option value="not_found_in_search">Not found in search</option><option value="needs_review">Needs review</option></select><button class="secondary" id="refreshBtn">Refresh</button></div>
    <div class="tablewrap"><table><thead><tr><th>Business</th><th>Website</th><th>Contact</th><th>Permission</th><th>Added</th></tr></thead><tbody id="leadRows"><tr><td colspan="5" class="empty">Loading leads…</td></tr></tbody></table></div>
@@ -48,6 +64,13 @@ h2{font-size:25px;margin:0 0 5px}.sub{color:var(--muted);margin:0 0 22px}.grid{d
    <button id="saveBtn" style="width:100%">Save lead</button><div id="formMsg" class="notice hidden"></div>
   </form></section>
  </div>
+ <section class="panel" style="margin-top:18px">
+  <h3>Recent Campaigns & Message Drafts</h3>
+  <div class="toolbar"><button class="secondary" id="refreshCampaignsBtn">Refresh activity</button></div>
+  <div class="tablewrap"><table style="min-width:580px"><thead><tr><th>Campaign</th><th>Status</th><th>Found</th><th>Drafts</th><th>Date</th></tr></thead><tbody id="campaignRows"><tr><td colspan="5" class="empty">Loading campaigns…</td></tr></tbody></table></div>
+  <div style="height:12px"></div>
+  <div class="tablewrap"><table style="min-width:580px"><thead><tr><th>Business</th><th>Channel</th><th>Message draft</th><th>Status</th></tr></thead><tbody id="draftRows"><tr><td colspan="4" class="empty">Loading drafts…</td></tr></tbody></table></div>
+ </section>
  <p class="footer">Your data is protected by Supabase authentication and admin-only database policies.</p>
 </div>
 <script>
@@ -63,12 +86,37 @@ async function checkSession(){
  if(!session){showApp(false);return}
  const {data:profile,error}=await db.from("profiles").select("role").eq("id",session.user.id).maybeSingle();
  if(error||!profile||profile.role!=="admin"){await db.auth.signOut();showApp(false);message($("loginMsg"),"This account does not have admin access.",true);return}
- showApp(true);await loadLeads();
+ showApp(true);await loadLeads();await loadActivity();
 }
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;$("loginMsg").classList.add("hidden");
  const {error}=await db.auth.signInWithPassword({email:$("email").value,password:$("password").value});
  btn.disabled=false;if(error){message($("loginMsg"),error.message,true);return}await checkSession()});
 $("logoutBtn").onclick=async()=>{await db.auth.signOut();showApp(false)};
+async function loadActivity(){
+ const [{data:campaigns,error:campaignError},{data:drafts,error:draftError}] = await Promise.all([
+  db.from("campaigns").select("*").order("created_at",{ascending:false}).limit(20),
+  db.from("outreach_drafts").select("id,channel,message,status,created_at,leads(business_name)").order("created_at",{ascending:false}).limit(20)
+ ]);
+ $("campaignRows").innerHTML=campaignError?'<tr><td colspan="5" class="empty error">Could not load campaigns.</td></tr>':(campaigns||[]).length?(campaigns||[]).map(x=>'<tr><td>'+escapeHtml(x.name)+'</td><td><span class="tag">'+escapeHtml(x.status)+'</span></td><td>'+x.discovered_count+'</td><td>'+x.drafted_count+'</td><td>'+new Date(x.created_at).toLocaleDateString()+'</td></tr>').join(""):'<tr><td colspan="5" class="empty">No campaigns yet.</td></tr>';
+ $("draftRows").innerHTML=draftError?'<tr><td colspan="4" class="empty error">Could not load drafts.</td></tr>':(drafts||[]).length?(drafts||[]).map(x=>'<tr><td>'+escapeHtml(x.leads?.business_name||"Business")+'</td><td>'+escapeHtml(x.channel)+'</td><td style="max-width:380px;white-space:normal">'+escapeHtml(x.message)+'</td><td><span class="tag">'+escapeHtml(x.status)+'</span></td></tr>').join(""):'<tr><td colspan="4" class="empty">No drafts yet.</td></tr>';
+}
+$("refreshCampaignsBtn").onclick=loadActivity;
+$("campaignForm").addEventListener("submit",async e=>{
+ e.preventDefault();const btn=$("startCampaignBtn");btn.disabled=true;btn.textContent="Running campaign…";$("campaignMsg").classList.add("hidden");
+ const {data:{session}}=await db.auth.getSession();
+ if(!session){message($("campaignMsg"),"Your session expired. Please sign in again.",true);btn.disabled=false;btn.textContent="Start Campaign";return}
+ try{
+  const response=await fetch(SUPABASE_URL+"/functions/v1/run-outreach-campaign",{
+   method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_KEY,"Authorization":"Bearer "+session.access_token},
+   body:JSON.stringify({country:$("campaignCountry").value.trim(),location:$("campaignLocation").value.trim(),category:$("campaignCategory").value.trim(),targetCount:Number($("campaignCount").value)})
+  });
+  const result=await response.json();
+  if(!response.ok) throw new Error(result.error||"Campaign failed.");
+  message($("campaignMsg"),"Campaign complete. Found: "+result.discovered+" · Website checks: "+result.analyzed+" · Drafts: "+result.drafted+" · Duplicates skipped: "+result.skipped+". "+result.note);
+  await loadLeads();await loadActivity();
+ }catch(err){message($("campaignMsg"),err.message||"Could not start campaign.",true)}
+ btn.disabled=false;btn.textContent="Start Campaign";
+});
 async function loadLeads(){
  $("leadRows").innerHTML='<tr><td colspan="5" class="empty">Loading…</td></tr>';
  const {data,error}=await db.from("leads").select("*").order("created_at",{ascending:false}).limit(500);
