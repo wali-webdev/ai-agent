@@ -38,7 +38,8 @@ export default defineTool({
       consent_source: input.consentSource ?? null,
       do_not_contact: false
     };
-    const response = await fetch(url.replace(/\\/$/, "") + "/rest/v1/leads", {
+    const baseUrl = url.endsWith("/") ? url.slice(0, -1) : url;
+    const response = await fetch(baseUrl + "/rest/v1/leads", {
       method: "POST",
       headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json", Prefer: "return=representation" },
       body: JSON.stringify(payload)
